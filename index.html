@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profi Raktár Rendszer</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: #e9eef5; color: #333; }
+        .topbar { background: #2f3e52; color: white; padding: 15px; font-size: 22px; font-weight: bold; text-align: center; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+        .container { padding: 15px; max-width: 800px; margin: auto; }
+        
+        .card { background: white; padding: 15px; border-radius: 8px; border: 1px solid #cfd6e0; margin-bottom: 15px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        h4 { margin-top: 0; color: #2f3e52; border-bottom: 2px solid #dde6f4; padding-bottom: 5px; }
+        
+        .input-group { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+        input { padding: 10px; border: 1px solid #ccc; border-radius: 4px; flex: 1 1 150px; font-size: 14px; }
+        
+        button { padding: 10px 15px; border: none; background: #4a79c9; color: white; border-radius: 4px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        button:hover { background: #3c65a8; }
+        button.qty-btn { padding: 5px 12px; font-size: 16px; }
+        button.delete-btn { background: #d9534f; margin-left: 10px; }
+        button.delete-btn:hover { background: #c9302c; }
+        button.clear-btn { background: #6c757d; width: 100%; margin-top: 10px; }
+
+        #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; }
+        #qrcode { display: flex; justify-content: center; padding: 20px; background: #f9f9f9; border-radius: 8px; margin-top: 10px; min-height: 150px; }
+
+        .table-container { background: white; border-radius: 8px; border: 1px solid #cfd6e0; overflow-x: auto; margin-top: 10px; }
+        table { width: 100%; border-collapse: collapse; }
+        th { background: #dde6f4; padding: 12px; text-align: left; border-bottom: 2px solid #cfd6e0; }
+        td { padding: 12px; border-bottom: 1px solid #eee; text-align: left; }
+        tr:hover { background: #f3f7ff; }
+
+        .qty-controls { display: flex; align-items: center; gap: 10px; font-weight: bold; }
+        .status-msg { text-align: center; font-weight: bold; color: #28a745; margin: 10px 0; }
+    </style>
+</head>
+<body>
+
+<div class="topbar">📦 Okos Raktár Kezelő</div>
+
+<div class="container">
+
+    <div class="card">
+        <h4>📷 QR Kód Beolvasás</h4>
+        <div id="reader"></div>
+        <div id="scan-result" class="status-msg">Várakozás beolvasásra...</div>
+    </div>
+
+    <div class="card">
+        <h4>➕ Termék hozzáadása / Kézi bevitel</h4>
+        <div class="input-group">
+            <input id="kod" placeholder="Cikkszám / Kód">
+            <input id="nev" placeholder="Termék megnevezése">
+            <input id="polc" placeholder="Polc helye">
+            <input id="keszlet" type="number" placeholder="Mennyiség" value="1">
+        </div>
+        <button onclick="addItem()" style="width: 100%;">Mentés a raktárba</button>
+    </div>
+
+    <div class="card">
+        <h4>🖼️ QR Kód készítése matricához</h4>
+        <div class="input-group">
+            <input id="qrKod" placeholder="Cikkszám">
+            <input id="qrNev" placeholder="Termék neve">
+        </div>
+        <button onclick="generateQR()">QR Generálása</button>
+        <div id="qrcode"></div>
+        <p style="font-size: 11px; color: #666; text-align: center;">Tipp: Jobb klikk a képre a mentéshez!</p>
+    </div>
+
+    <div class="card">
+        <h4>📊 Aktuális Készlet</h4>
+        <input id="search" placeholder="Keresés a listában..." onkeyup="searchTable()" style="width: 100%; margin-bottom: 15px; box-sizing: border-box;">
+        
+        <div class="table-container">
+            <table id="raktarTable">
+                <thead>
+                    <tr>
+                        <th>Kód</th>
+                        <th>Név (Polc)</th>
+                        <th>Mennyiség</th>
+                        <th>Művelet</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <button class="clear-btn" onclick="clearAllData()">⚠️ Összes adat törlése</button>
+    </div>
+
+</div>
+
+<script>
+    let data = [];
+
+    // --- BETÖLTÉS ÉS INDÍTÁS ---
+    window.onload = function() {
+        const saved = localStorage.getItem('raktar_adatok');
+        if (saved) {
+            data = JSON.parse(saved);
+            render();
+        }
+        startScanner();
+    };
+
+    function save() {
+        localStorage.setItem('raktar_adatok', JSON.stringify(data));
+    }
+
+    // --- TERMÉK KEZELÉS ---
+    function addItem(k, n, p, m) {
+        let kod = k || document.getElementById("kod").value.trim();
+        let nev = n || document.getElementById("nev").value.trim();
+        let polc = p || document.getElementById("polc").value.trim();
+        let menny = m !== undefined ? parseInt(m) : parseInt(document.getElementById("keszlet").value);
+
+        if (!kod || !nev) { alert("Kód és Név kötelező!"); return; }
+
+        let item = data.find(i => i.kod === kod);
+        if (item) {
+            item.keszlet = k ? (item.keszlet + menny) : menny; // Ha scanneltük, hozzáadunk, ha kézi, felülírjuk
+            item.nev = nev;
+            item.polc = polc || item.polc;
+        } else {
+            data.push({ kod, nev, polc, keszlet: menny });
+        }
+
+        save();
+        render();
+        
+        // Mezők ürítése
+        if(!k) {
+            document.getElementById("kod").value = "";
+            document.getElementById("nev").value = "";
+            document.getElementById("polc").value = "";
+        }
+    }
+
+    function changeQty(kod, diff) {
+        let item = data.find(i => i.kod === kod);
+        if (item) {
+            item.keszlet = Math.max(0, item.keszlet + diff);
+            save();
+            render();
+        }
+    }
+
+    function deleteItem(kod) {
+        if (confirm("Töröljük ezt a tételt?")) {
+            data = data.filter(i => i.kod !== kod);
+            save();
+            render();
+        }
+    }
+
+    function clearAllData() {
+        if (confirm("BIZTOS? Minden adatod elvész!")) {
+            data = [];
+            save();
+            render();
+        }
+    }
+
+    // --- TÁBLÁZAT MEGJELENÍTÉS ---
+    function render() {
+        const tbody = document.querySelector("#raktarTable tbody");
+        tbody.innerHTML = "";
+        data.forEach(item => {
+            const row = document.createElement("tr");
+            row.innerHTML = `
+                <td><small>${item.kod}</small></td>
+                <td><strong>${item.nev}</strong><br><small style="color:gray">${item.polc || '-'}</small></td>
+                <td>
+                    <div class="qty-controls">
+                        <button class="qty-btn" onclick="changeQty('${item.kod}', -1)" style="background:#d9534f">-</button>
+                        <span>${item.keszlet}</span>
+                        <button class="qty-btn" onclick="changeQty('${item.kod}', 1)" style="background:#5cb85c">+</button>
+                    </div>
+                </td>
+                <td>
+                    <button class="delete-btn" onclick="deleteItem('${item.kod}')">🗑️</button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+    }
+
+    // --- QR GENERÁLÁS ---
+    function generateQR() {
+        let kod = document.getElementById("qrKod").value.trim();
+        let nev = document.getElementById("qrNev").value.trim();
+        if (!kod || !nev) { alert("Kód és név kell a generáláshoz!"); return; }
+
+        let qrContent = JSON.stringify({ kod, nev });
+        const container = document.getElementById("qrcode");
+        container.innerHTML = "";
+        new QRCode(container, { text: qrContent, width: 150, height: 150 });
+    }
+
+    // --- SCANNER ---
+    function startScanner() {
+        const html5QrcodeScanner = new Html5QrcodeScanner("reader", { fps: 10, qrbox: 250 });
+        html5QrcodeScanner.render((text) => {
+            try {
+                const obj = JSON.parse(text);
+                addItem(obj.kod, obj.nev, "Szkennelt", 1);
+                document.getElementById("scan-result").innerText = "Sikeresen rögzítve: " + obj.nev;
+            } catch (e) {
+                // Ha nem JSON, csak sima kód
+                document.getElementById("kod").value = text;
+                document.getElementById("scan-result").innerText = "Kód beolvasva: " + text;
+            }
+        });
+    }
+
+    function searchTable() {
+        let val = document.getElementById("search").value.toLowerCase();
+        let rows = document.querySelectorAll("#raktarTable tbody tr");
+        rows.forEach(r => r.style.display = r.innerText.toLowerCase().includes(val) ? "" : "none");
+    }
+</script>
+
+</body>
+</html>
